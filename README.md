@@ -69,7 +69,7 @@ ueber unprivilegierte ICMPv6-Ping-Sockets; falls die fehlen, wird auf das
 
 | Muster | Zellen | Lebendig | Periode | Aenderungen/Gen | ca. s senden* |
 |---|---|---:|---:|---:|---:|
-| `triad` (Standard) | 27x25 | 78 | 120 | 82 Zellen = 327 px | 1,8 |
+| `triad` (Standard) | 29x26 | 78 | 120 | 82 Zellen = 327 px | 1,8 |
 | `pulsar` | 15x15 | 48 | 3 | 43 Zellen = 171 px | 0,9 |
 | `pentadecathlon` | 16x9 | 12 | 15 | 22 Zellen = 90 px | 0,5 |
 | `figure-eight` | 10x10 | 18 | 8 | 17 Zellen = 66 px | 0,4 |
@@ -108,7 +108,10 @@ simuliert werden, um die Ausdehnung eines Musters zu bestimmen. Fuer
 Oszillatoren und kleine Kombinationen reichen 120; Methusalems wie der
 R-Pentomino brauchen ueber 1000 Generationen, bis sie sich beruhigt haben.
 Mit `--rle` und `--settle 1200` werden solche Muster also nutzbar. `0`
-schaltet die Simulation ab und nimmt nur die Startzellen.
+schaltet die Simulation fuer normale Presets und RLE ab und nimmt nur die
+Startzellen. `copperhead` und `weekender` verwenden unabhaengig davon immer
+10 bzw. 7 Generationen, um die Schiffshuelle zu bestimmen; `gosper-gun` und
+`glider-fleet` verwenden keine Settling-Simulation.
 
 `copperhead` (c/10) und `weekender` (2c/7) sind Raumschiffe. Sie schalten
 automatisch `--wrap` ein, laufen also oben aus dem Feld und unten wieder
@@ -144,6 +147,30 @@ Hinweis: Muster braucht 16x9 Zellen = 32x18 px im 120x40-Rechteck.
 `--cell` vergroessert die Pixel pro Life-Zelle und damit das Muster, ohne
 die Simulation zu veraendern. Zellen im Raster zu vervielfachen waere falsch,
 weil das die Life-Regeln veraendert.
+
+Die Empfehlung ist immer die groesste ganze Zellgroesse, bei der die Huelle
+des Musters (inkl. Funken) noch ins Rechteck passt; bei Raumschiffen bleibt
+zusaetzlich eine Zelle Rand zum Umwickeln. Das Skript rechnet das beim Start
+aus und gibt es aus. Fuer das 120x54-Rechteck ergibt sich:
+
+| Muster | Huelle | `--cell` | Groesse |
+|---|---|---:|---|
+| `triad` | 29x26 | 2 | 58x52 px |
+| `garden` | 49x32 | -- | passt nicht (64 px Hoehe noetig bei `--cell 2`) |
+| `pulsar` | 15x15 | 3 | 45x45 px |
+| `pentadecathlon` | 16x9 | 6 | 96x54 px |
+| `figure-eight` | 10x10 | 5 | 50x50 px |
+| `glider-fleet` | 43x19 | 2 | 86x38 px |
+| `kok-galaxy` | 13x13 | 4 | 52x52 px |
+| `tumbler` | 9x7 | 7 | 63x49 px |
+| `queen-bee-shuttle` | 22x7 | 5 | 110x35 px |
+| `copperhead` | 10x14 | 3 | 30x42 px |
+| `weekender` | 18x13 | 3 | 54x39 px |
+| `gosper-gun` | 36x9 | 3 | 108x27 px |
+| `soup` | 60x27 | 2 | 120x54 px |
+
+Die Huelle von `glider-fleet` haengt von der Feldgroesse ab (es werden nur
+Gleiter gesetzt, die hineinpassen); die uebrigen Werte sind fest.
 
 Vor dem Malen liest das Skript den aktuellen Canvas (Snapshot aus
 `/api/events`) und sendet nur Pixel, deren Farbe noch nicht stimmt. Das gilt
@@ -205,12 +232,11 @@ Adresse. Link-Local-Adressen (`fe80::/10`) zaehlen nicht. Manuell:
 - Beim Start wird das ganze Rechteck mit Hintergrund + Muster gemalt
   (Standard, kostet `width*height` Pings) und ueberschreibt damit ggf.
   vorhandene Kunst. `--no-clear` malt nur die lebendigen Zellen.
-- Die `px/s`-Zahl in Klammern erscheint nur, wenn das Rate-Limit wirklich
-  gebremst hat. Kleine Bilder passen in den 20-Pixel-Burst und sind sofort
-  fertig; dort steht dann `(Burst)`, weil eine Momentaufnahme nur die
-  Burst-Spitze zeigen wuerde. Die ehrliche Durchschnittsrate steht in der
-  Schlusszeile. Ein Erstbild ueber das ganze Rechteck dauert dafuer
-  entsprechend (z. B. 4800 px bei 285 px/s etwa 17 s).
+- Die `px/s`-Zahl bei jeder Generation ist die Rate seit dem vorherigen
+  Bericht. Sie umfasst also auch das konfigurierte Intervall und zeigt die
+  tatsaechliche Durchschnittsrate des laufenden Musters, nicht nur die
+  Geschwindigkeit waehrend des Sendens. Die Erstbild-Zeile zeigt separat die
+  Sendezeit; die Schlusszeile den Gesamtdurchschnitt.
 - `--refresh N` prueft alle N Generationen das ganze Rechteck gegen den
   aktuellen Canvas und malt nur abweichende Pixel nach; so werden fremde
   Pixel im Feld geheilt, ohne unnoetig Verkehr zu erzeugen.

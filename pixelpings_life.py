@@ -43,6 +43,7 @@ import argparse
 import base64
 import ipaddress
 import json
+import math
 import queue
 import random
 import re
@@ -233,6 +234,18 @@ def centered(shape: tuple[int, int], items: list[tuple[np.ndarray, int, int]],
         area = scratch.copy()
         for _ in range(settle):
             area |= life.step()
+            ys, xs = np.nonzero(area)
+            ey = int(ys.max() - ys.min() + 1)
+            ex = int(xs.max() - xs.min() + 1)
+            # Die Huelle waechst monoton: sobald sie das Raster sprengt,
+            # kann sie nie wieder hineinpassen. Frueh abbrechen statt die
+            # restlichen Generationen sinnlos zu simulieren.
+            if ey > rows or ex > cols:
+                raise SystemExit(
+                    f"Fehler: Muster waechst in {settle} Generationen auf "
+                    f"mindestens {ex}x{ey} Zellen; das Raster hat "
+                    f"{cols}x{rows}. Mehr --width/--height, kleineres "
+                    f"--cell oder kleineres --settle.")
     ys, xs = np.nonzero(area)
     if len(ys) == 0:
         return np.zeros(shape, dtype=bool), 0, 0
@@ -321,7 +334,9 @@ def build_preset(name: str, rows: int, cols: int, seed: int,
         items = []
         for gy in range(0, 40, 8):
             for gx in range(0, 50, 10):
-                if gx + 3 <= cols and gy + 3 <= rows:
+                # Eine freie Zelle zur Naht: ein Gleiter direkt an der Kante
+                # wuerde auf dem Torus mit seinem Gegenueber kollidieren.
+                if gx + 4 <= cols and gy + 4 <= rows:
                     items.append((art_array(GLIDER), gx, gy))
         grid, cw, ch = centered((rows, cols), items, settle=0)
         return grid, True, cw, ch
@@ -378,7 +393,7 @@ def parse_rle(text: str) -> np.ndarray:
 
 def parse_ascii_pattern(text: str) -> np.ndarray:
     rows = [ln.rstrip("\n") for ln in text.splitlines()
-            if ln.strip() and not ln.lstrip().startswith("#")]
+            if ln.strip()]
     if not rows:
         raise SystemExit("Fehler: Musterdatei ist leer.")
     return art_array("\n".join(rows))
@@ -390,7 +405,10 @@ def load_pattern_file(path: str) -> np.ndarray:
             text = fh.read()
     except OSError as exc:
         raise SystemExit(f"Fehler: kann {path!r} nicht lesen: {exc}") from exc
-    if re.search(r"^\s*x\s*=", text, re.MULTILINE):
+    # RLE auch ohne "x = ..."-Kopf erkennen: solche Dateien bestehen nur aus
+    # Zaehlern, b/o/$, Zeilenumbruechen und !.
+    if (re.search(r"^\s*x\s*=", text, re.MULTILINE)
+            or re.fullmatch(r"[0-9bo$!\s]+", text)):
         return parse_rle(text)
     return parse_ascii_pattern(text)
 
@@ -529,15 +547,16 @@ def _sources_from_ip() -> list[Source]:
         return []
     found: list[Source] = []
     for line in out.splitlines():
-        m = re.search(r"inet6\s+([0-9a-f:]+)/(\d+)\s+.*?\s(\S+)\s*$", line)
+        m = re.match(r"\d+:\s+(\S+)\s+inet6\s+([0-9a-f:]+)/\d+", line)
         if not m:
             continue
-        addr_s, _plen, ifname = m.group(1), m.group(2), m.group(3)
+        ifname, addr_s = m.group(1), m.group(2)
         addr = ipaddress.IPv6Address(addr_s)
         if addr.is_link_local:
             continue
         net = ipaddress.IPv6Network(f"{addr}/64", strict=False)
-        found.append(Source(str(addr), ifname, prefix_from_cidr(str(net))))
+        found.append(Source(str(addr), ifname, prefix_from_cidr(str(net)),
+                            deprecated=bool(re.search(r"\bdeprecated\b", line))))
     return found
 
 
@@ -648,6 +667,7 @@ class RawLink(Link):
         pkt = (struct.pack("!BBHHH", 128, 0, 0, self.seq, self.seq)
                + b"pixelpings-life")
         dst = (pixel_addr(self.prefix, x, y, rgb), 0, 0, 0)
+        deadline = time.monotonic() + 5.0
         while True:
             try:
                 self.sock.sendto(pkt, dst)
@@ -663,6 +683,10 @@ class RawLink(Link):
             except OSError as exc:
                 # z. B. Netz kurz weg: nicht die ganze Kunst abbrechen.
                 if exc.errno in (101, 113):  # ENETUNREACH, EHOSTUNREACH
+                    if time.monotonic() >= deadline:
+                        raise OSError(
+                            f"Netz nicht erreichbar ({exc.strerror})"
+                        ) from exc
                     time.sleep(0.05)
                     continue
                 raise
@@ -689,12 +713,17 @@ class PingLink(Link):
         cmd = [self.binary, "-6", "-c", "1", "-W",
                str(max(1, int(round(self.timeout)))), "-I", self.src.addr, addr]
         try:
-            subprocess.run(cmd, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL,
-                           timeout=self.timeout + 2)
+            ok = subprocess.run(cmd, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                timeout=self.timeout + 2).returncode == 0
         except (OSError, subprocess.SubprocessError):
-            pass
-        self.sent += 1
+            ok = False
+        # Nur echte Antworten zaehlen: ein lokaler Fehler (z. B. falsches -I)
+        # hat nichts gemalt und darf "sent" nicht hochzaehlen.
+        if ok:
+            self.sent += 1
+            return
+        raise OSError(f"ping fehlgeschlagen fuer {addr}")
 
 
 def make_link(src: Source, prefix: str, rate: float, burst: float,
@@ -718,34 +747,45 @@ class SenderPool:
         q: queue.Queue = queue.Queue()
         for item in pixels:
             q.put(item)
-        for _ in self.links:
-            q.put(None)
         results: list[int] = []
         errors: list[str] = []
         lock = threading.Lock()
 
         def worker(link: Link) -> None:
             n = 0
+            fails = 0
             while True:
-                item = q.get()
-                if item is None:
-                    break
+                # Tote Quelle: gar nicht erst Arbeit nehmen. Sonst landete
+                # das Pixel hinter allen anderen wieder in der Queue und
+                # ginge verloren, wenn die gesunden Links schon fertig sind.
+                # Wenn alle als tot gelten, wird trotzdem gesendet (fail-open).
+                if not link.healthy and any(o.healthy for o in self.links):
+                    if q.empty():
+                        break
+                    time.sleep(0.05)
+                    continue
                 if not link.healthy:
-                    # Quelle gilt als tot: Arbeit zuruecklegen, damit die
-                    # gesunden Links sie uebernehmen. Wird trotzdem gesendet,
-                    # wenn gerade alle als tot gelten (fail-open).
-                    if any(other.healthy for other in self.links):
-                        q.put(item)
-                        time.sleep(0.05)
-                        continue
                     link.healthy = True
+                try:
+                    item = q.get_nowait()
+                except queue.Empty:
+                    break
                 try:
                     link.send(*item)
                     n += 1
+                    fails = 0
                 except Exception as exc:  # eine kaputte Quelle killt nicht alles
+                    fails += 1
                     with lock:
                         if len(errors) < 3:
                             errors.append(f"{link.src.addr}: {exc}")
+                    # Pixel nicht verschlucken: zurueck in die Queue, damit
+                    # ein anderer Link es malt. Nach drei Fehlern gilt die
+                    # Quelle als tot und nimmt keine neue Arbeit mehr an.
+                    if any(o is not link and o.healthy for o in self.links):
+                        if fails >= 3:
+                            link.healthy = False
+                        q.put(item)
             with lock:
                 results.append(n)
 
@@ -780,15 +820,15 @@ class HealthMonitor(threading.Thread):
         self.prefix = prefix
         self.timeout = timeout
         self.interval = interval
-        self._stop = threading.Event()
+        self._stop_event = threading.Event()
 
     def stop(self) -> None:
-        self._stop.set()
+        self._stop_event.set()
 
     def run(self) -> None:
-        while not self._stop.wait(self.interval):
+        while not self._stop_event.wait(self.interval):
             for link in self.links:
-                if self._stop.is_set():
+                if self._stop_event.is_set():
                     return
                 ms, info = probe_source(link.src, self.prefix, self.timeout,
                                         tries=2)
@@ -913,20 +953,26 @@ def analyze(grid: np.ndarray, wrap: bool, gens: int) -> dict:
     diffs: list[int] = []
     prev = life.grid.copy()
     frames: list[np.ndarray] = [prev.copy()]
+    frame_gens: list[int] = [0]
     period = None
+    cycle_start = None
     for gen in range(1, gens + 1):
         nxt = life.step()
         diffs.append(int(np.count_nonzero(nxt != prev)))
         if len(frames) < 600:
             frames.append(nxt.copy())
+            frame_gens.append(gen)
         else:
             frames[-1] = nxt.copy()
+            frame_gens[-1] = gen
         prev = nxt
         key = zlib.crc32(nxt.tobytes())
         if key in seen and period is None:
             period = gen - seen[key]
+            cycle_start = seen[key]
         seen[key] = gen
-    return {"diffs": diffs, "frames": frames, "period": period,
+    return {"diffs": diffs, "frames": frames, "frame_gens": frame_gens,
+            "period": period, "cycle_start": cycle_start,
             "alive": int(np.count_nonzero(grid))}
 
 
@@ -1071,7 +1117,9 @@ def main() -> int:
     ap.add_argument("--settle", type=int, default=120, metavar="N",
                     help="Generationen simulieren, um die Ausdehnung eines "
                          "Musters zu bestimmen (0 = nur Startzellen; fuer "
-                         "Methusalems wie R-Pentomino erhoehen)")
+                         "Methusalems wie R-Pentomino erhoehen). "
+                         "Raumschiffe (copperhead, weekender) und "
+                         "gosper-gun/glider-fleet haben feste Werte.")
     ap.add_argument("--rle", metavar="DATEI",
                     help="eigenes Muster aus RLE- oder ASCII-Datei")
     ap.add_argument("--seed", type=int, default=1,
@@ -1152,6 +1200,15 @@ def main() -> int:
                     help="Ziel-Praefix (Default: aus /api/config)")
     args = ap.parse_args()
 
+    for name in ("interval", "timeout", "health_check", "safety", "density"):
+        if not math.isfinite(getattr(args, name)):
+            raise SystemExit(f"Fehler: --{name.replace('_', '-')} muss "
+                             "eine endliche Zahl sein.")
+    for name in ("rate", "burst"):
+        value = getattr(args, name)
+        if value is not None and not math.isfinite(value):
+            raise SystemExit(f"Fehler: --{name} muss eine endliche Zahl sein.")
+
     if not 0.0 < args.safety <= 1.0:
         raise SystemExit("Fehler: --safety muss in (0,1] liegen.")
 
@@ -1160,6 +1217,26 @@ def main() -> int:
 
     if args.interval < 0:
         raise SystemExit("Fehler: --interval darf nicht negativ sein.")
+
+    if args.settle < 0:
+        raise SystemExit("Fehler: --settle darf nicht negativ sein.")
+    if args.timeout <= 0:
+        raise SystemExit("Fehler: --timeout muss groesser als 0 sein.")
+    if args.burst is not None and args.burst < 0:
+        raise SystemExit("Fehler: --burst darf nicht negativ sein.")
+    if args.rate is not None and args.rate <= 0:
+        raise SystemExit("Fehler: --rate muss groesser als 0 sein.")
+    if args.generations is not None and args.generations < 0:
+        raise SystemExit("Fehler: --generations darf nicht negativ sein.")
+    if args.refresh < 0:
+        raise SystemExit("Fehler: --refresh darf nicht negativ sein.")
+    if args.health_check < 0:
+        raise SystemExit("Fehler: --health-check darf nicht negativ sein.")
+    if args.width < 1 or args.height < 1:
+        raise SystemExit("Fehler: --width/--height muessen mindestens 1 px "
+                         "sein.")
+    if args.preview_every < 1:
+        raise SystemExit("Fehler: --preview-every muss mindestens 1 sein.")
 
     cfg = fetch_config()
     if cfg.get("fadeSeconds"):
@@ -1302,7 +1379,7 @@ def main() -> int:
         raise SystemExit("Fehler: Das Muster ist leer.")
     n_links = max(1, len(sources))
     total_rate = rate * n_links
-    full_px = geom.cols * geom.rows * geom.cell * geom.cell
+    full_px = geom.width * geom.height
     # --clear malt das ganze Rechteck, also inklusive der lebendigen Pixel.
     initial_px = full_px if args.clear else alive * geom.cell * geom.cell
 
@@ -1325,6 +1402,7 @@ def main() -> int:
         result = analyze(grid, wrap, max(1, gens))
         diffs = result["diffs"]
         frames = result["frames"]
+        frame_gens = result["frame_gens"]
         period = result["period"]
         avg = sum(diffs) / len(diffs) if diffs else 0.0
         print(f"Periode: "
@@ -1343,15 +1421,16 @@ def main() -> int:
         print()
 
         show: list[int] = []
-        if period and period <= 16:
-            show = list(range(0, period + 1))
+        start = result["cycle_start"] or 0
+        if period and period <= 16 and start + period < len(frames):
+            show = list(range(start, start + period + 1))
         else:
             step = max(1, args.preview_every)
             show = list(range(0, len(frames), step))
             if len(frames) - 1 not in show:
                 show.append(len(frames) - 1)
         for idx in show:
-            print(f"--- Generation {idx} "
+            print(f"--- Generation {frame_gens[idx]} "
                   f"({int(np.count_nonzero(frames[idx]))} lebendig) ---")
             print(ascii_frame(frames[idx]))
             if idx != show[-1] and diffs and idx < len(diffs):
@@ -1433,6 +1512,22 @@ def main() -> int:
         return [(c, r, bool(g[r, c])) for r in range(geom.rows)
                 for c in range(geom.cols)]
 
+    def frame_pixels(g: np.ndarray) -> list[tuple[int, int, tuple[int, int, int]]]:
+        """Alle Pixel des Rechtecks: Zellen plus unteilbare Randstreifen.
+
+        Breite/Hoehe sind nicht immer durch --cell teilbar (z. B. 54 px bei
+        cell 4). Die Reststreifen muessen trotzdem mit --bg gefuellt werden,
+        sonst bleibt dort alte Kunst stehen.
+        """
+        pixels = cells_to_pixels(full_cells(g))
+        x0, y0 = geom.offx, geom.offy
+        x1, y1 = x0 + geom.cols * geom.cell, y0 + geom.rows * geom.cell
+        for y in range(geom.y, geom.y + geom.height):
+            for x in range(geom.x, geom.x + geom.width):
+                if not (x0 <= x < x1 and y0 <= y < y1):
+                    pixels.append((x, y, bg))
+        return pixels
+
     def diff_cells(old: np.ndarray, new: np.ndarray
                    ) -> list[tuple[int, int, bool]]:
         return [(int(c), int(r), bool(new[r, c]))
@@ -1452,8 +1547,7 @@ def main() -> int:
         einer Vollbemalung wird deshalb kurz nachgesehen und nur das
         nachgesendet, was noch fehlt.
         """
-        t0 = time.monotonic()
-        sent, _ = pool.send(pixels)
+        sent, send_dt = pool.send(pixels)
         repaired = 0
         todo = pixels
         for _ in range(2 if repair and args.check and sent else 0):
@@ -1464,14 +1558,17 @@ def main() -> int:
             todo = only_needed(canvas, todo)
             if not todo:
                 break
-            extra, _ = pool.send(todo)
+            extra, extra_dt = pool.send(todo)
             if not extra:
                 break
             sent += extra
+            send_dt += extra_dt
             repaired += extra
             print(f"{label}: {len(todo)} Pixel fehlten noch, nachgesendet.",
                   flush=True)
-        return sent, time.monotonic() - t0, repaired
+        # Nur die Sendezeit zurueckgeben; Snapshot-Pausen zaehlen nicht als
+        # Pixeltempo, sonst waere die px/s-Anzeige immer zu niedrig.
+        return sent, send_dt, repaired
 
     t_start = time.monotonic()
     total_px = 0
@@ -1481,7 +1578,7 @@ def main() -> int:
     try:
         # Erstbild
         if args.clear:
-            first = cells_to_pixels(full_cells(grid))
+            first = frame_pixels(grid)
         else:
             first = cells_to_pixels([(c, r, True) for r, c in
                                      np.argwhere(grid)])
@@ -1511,13 +1608,16 @@ def main() -> int:
             print(f"Erstbild: {sent} px (Burst, {dt:.2f} s)", flush=True)
         seen[zlib.crc32(grid.tobytes())] = 0
 
+        # Per-generation rate is measured over the wall-clock time since the
+        # previous report, so the configured interval and any waits count.
+        last_report_t = time.monotonic()
         while gens == 0 or gen < gens:
             gen_t0 = time.monotonic()
             gen += 1
             nxt = life.step()
             cells = diff_cells(displayed, nxt)
             if args.refresh and gen % args.refresh == 0:
-                pixels = cells_to_pixels(full_cells(nxt))
+                pixels = frame_pixels(nxt)
                 label = "refresh"
                 if args.check and pixels:
                     canvas = fetch_canvas()
@@ -1528,18 +1628,19 @@ def main() -> int:
             else:
                 pixels = cells_to_pixels(cells) if cells else []
                 label = f"{len(cells):4d} Zellen"
+            sent = 0
             if not pixels:
                 print(f"Gen {gen:5d}  keine Aenderung", flush=True)
             else:
                 refresh = bool(args.refresh and gen % args.refresh == 0)
-                sent, dt, repaired = paint(pixels, f"Gen {gen}", repair=refresh)
+                sent, _send_dt, repaired = paint(
+                    pixels, f"Gen {gen}", repair=refresh)
                 total_px += sent
-                if dt >= 0.5:
-                    print(f"Gen {gen:5d}  {label:18s} {sent:5d} px  "
-                          f"{dt:5.2f} s  ({sent / dt:5.1f} px/s)", flush=True)
-                else:
-                    print(f"Gen {gen:5d}  {label:18s} {sent:5d} px  "
-                          f"{dt:.2f} s  (Burst)", flush=True)
+                elapsed = max(time.monotonic() - last_report_t, 1e-9)
+                print(f"Gen {gen:5d}  {label:18s} {sent:5d} px  "
+                      f"{sent / elapsed:5.1f} px/s seit letztem Bericht "
+                      f"({elapsed:.2f} s)", flush=True)
+            last_report_t = time.monotonic()
             displayed = nxt
 
             key = zlib.crc32(nxt.tobytes())
@@ -1561,6 +1662,7 @@ def main() -> int:
     finally:
         if monitor:
             monitor.stop()
+            monitor.join(timeout=2.0)
         pool.close()
 
     dt_all = time.monotonic() - t_start
