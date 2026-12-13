@@ -146,6 +146,48 @@ OO..OO......O.......OO
 .........O.O..........
 .........OO..........."""
 
+# Copperhead: c/10-Raumschiff (8x12, 28 Zellen), laeuft nach oben.
+COPPERHEAD = """\
+.OO..OO.
+...OO...
+...OO...
+O.O..O.O
+O......O
+........
+O......O
+.OO..OO.
+..OOOO..
+........
+...OO...
+...OO..."""
+
+# Weekender: 2c/7-Raumschiff (16x11, 36 Zellen), laeuft nach oben.
+WEEKENDER = """\
+.O............O.
+.O............O.
+O.O..........O.O
+.O............O.
+.O............O.
+..O...OOOO...O..
+......OOOO......
+..OOOO....OOOO..
+................
+....O......O....
+.....OO..OO....."""
+
+# Gosper Glider Gun: p30-Gun (36x9, 36 Zellen), schiesst Gleiter nach
+# unten rechts. Die Gleiter verlassen das Rechteck und sterben am Rand.
+GOSPER_GUN = """\
+........................O...........
+......................O.O...........
+............OO......OO............OO
+...........O...O....OO............OO
+OO........O.....O...OO..............
+OO........O...O.OO....O.O...........
+..........O.....O.......O...........
+...........O...O....................
+............OO......................"""
+
 
 def art_array(text: str) -> np.ndarray:
     """ASCII-Kunst ('O' oder '#') -> bool-Array."""
@@ -237,6 +279,23 @@ def build_preset(name: str, rows: int, cols: int, seed: int,
         grid, cw, ch = centered((rows, cols),
                                 [(art_array(QUEEN_BEE_SHUTTLE), 0, 0)],
                                 settle=settle)
+        return grid, False, cw, ch
+    if name == "copperhead":
+        # Raumschiffe laufen weiter; zentriert wird die Huelle einer vollen
+        # Periode (10 Gen, 1 Zelle nach oben), nicht nur der Startzustand.
+        grid, cw, ch = centered((rows, cols), [(art_array(COPPERHEAD), 0, 0)],
+                                settle=10)
+        return grid, True, cw, ch
+    if name == "weekender":
+        grid, cw, ch = centered((rows, cols), [(art_array(WEEKENDER), 0, 0)],
+                                settle=7)
+        return grid, True, cw, ch
+    if name == "gosper-gun":
+        # Der Gun selbst ist p30; die Gleiter sollen aus dem Feld fliegen,
+        # deshalb kein Torus und kein Settle (sonst zaehlen die Gleiter zur
+        # Ausdehnung).
+        grid, cw, ch = centered((rows, cols), [(art_array(GOSPER_GUN), 0, 0)],
+                                settle=0)
         return grid, False, cw, ch
     if name == "garden":
         # 3x2 Pulsare; Pulsare brauchen 15x15 Zellen inkl. Funken, plus Luft.
@@ -1006,7 +1065,8 @@ def main() -> int:
     ap.add_argument("--pattern", default="triad",
                     choices=["triad", "garden", "pulsar", "pentadecathlon",
                              "figure-eight", "glider-fleet", "kok-galaxy",
-                             "tumbler", "queen-bee-shuttle", "soup"],
+                             "tumbler", "queen-bee-shuttle", "copperhead",
+                             "weekender", "gosper-gun", "soup"],
                     help="eingebautes Muster")
     ap.add_argument("--settle", type=int, default=120, metavar="N",
                     help="Generationen simulieren, um die Ausdehnung eines "
@@ -1199,17 +1259,37 @@ def main() -> int:
     wrap = args.wrap or auto_wrap
     if auto_wrap and not args.wrap:
         print(f"Hinweis: {pattern_name} nutzt automatisch --wrap (Torus).")
+    # Raumschiffe brauchen auf dem Torus etwas Luft: sonst stoesst der
+    # umgewickelte Kopf an das eigene Heck und das Muster zerfaellt.
+    tight_ship = (not args.rle
+                  and args.pattern in ("copperhead", "weekender"))
+    if tight_ship and (geom.cols < used_w + 1 or geom.rows < used_h + 1):
+        max_cell = max(2, min(geom.width // (used_w + 1),
+                              geom.height // (used_h + 1)))
+        raise SystemExit(
+            f"Fehler: {pattern_name} braucht auf dem Torus mindestens eine "
+            f"freie Zelle Rand: Huelle {used_w}x{used_h} Zellen, Raster "
+            f"{geom.cols}x{geom.rows} (--cell {geom.cell}). "
+            f"Nimm --cell {max_cell} oder ein groesseres Rechteck.")
     if used_w and used_h and (used_w * geom.cell < geom.width * 0.75
                               or used_h * geom.cell < geom.height * 0.75):
         # Zellen im Raster vergroessern waere falsch (aendert die Life-Regeln);
         # stattdessen groessere Pixel pro Zelle.
         fit_cell = min(geom.width // used_w, geom.height // used_h)
+        if tight_ship:
+            fit_cell = min(fit_cell, geom.width // (used_w + 1),
+                           geom.height // (used_h + 1))
         hint = (f"Hinweis: Muster braucht {used_w}x{used_h} Zellen = "
                 f"{used_w * geom.cell}x{used_h * geom.cell} px im "
                 f"{geom.width}x{geom.height}-Rechteck.")
         if fit_cell > geom.cell:
-            hint += (f" Mit --cell {fit_cell} fuellt es das Rechteck "
-                     f"({used_w * fit_cell}x{used_h * fit_cell} px).")
+            if tight_ship:
+                hint += (f" Mit --cell {fit_cell} bleibt genug Rand zum "
+                         f"Umwickeln ({used_w * fit_cell}x"
+                         f"{used_h * fit_cell} px).")
+            else:
+                hint += (f" Mit --cell {fit_cell} fuellt es das Rechteck "
+                         f"({used_w * fit_cell}x{used_h * fit_cell} px).")
         print(hint)
 
     gens_default = 130 if not args.send else 0

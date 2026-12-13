@@ -76,8 +76,11 @@ ueber unprivilegierte ICMPv6-Ping-Sockets; falls die fehlen, wird auf das
 | `kok-galaxy` | 13x13 | 28 | 8 | 39 Zellen = 156 px | 0,9 |
 | `tumbler` | 9x7 | 16 | 14 | 10 Zellen = 41 px | 0,2 |
 | `queen-bee-shuttle` | 22x7 | 26 | 30 | 18 Zellen = 71 px | 0,4 |
+| `copperhead` | 10x14 | 28 | 400 † | 27 Zellen = 107 px | 0,6 |
+| `weekender` | 18x13 | 36 | 140 † | 45 Zellen = 181 px | 1,0 |
+| `gosper-gun` | 36x9 | 36 | 60 | 46 Zellen = 182 px | 1,0 |
 | `garden` | 49x32 | 288 | 3 | 256 Zellen = 1024 px | 5,7 |
-| `glider-fleet` | 50x40 | 125 | 800 | 100 Zellen = 400 px | 2,2 |
+| `glider-fleet` | 43x35 | 125 | 160 | 100 Zellen = 400 px | 2,2 |
 | `soup` | volle Flaeche | ~30 % | keine | anfangs sehr hoch | -- |
 
 \* reine Sendezeit bei 100x80 px, 2x2-Zellen und zwei /64s mit je 90 px/s.
@@ -85,6 +88,9 @@ Das Standardtempo ist langsamer: **1 Generation alle 5 s** (`--interval`).
 Die Zellgroesse ist der groesste Hebel: 2x2 ist am effizientesten, 3x3 kostet
 2,25-mal so viele Pings pro geaenderter Zelle. Mit `--interval 0` sendet das
 Skript so schnell wie das Rate-Limit erlaubt.
+
+† Raumschiff auf dem Torus: die Periode haengt von der Feldhoehe ab (Werte
+gelten fuer 100x80 px).
 
 `triad` kombiniert Pulsar (3), Figure Eight (8) und Pentadecathlon (15) zu
 einer gemeinsamen Periode von 120 Generationen. Das Muster ist dauerhaft
@@ -103,6 +109,19 @@ Oszillatoren und kleine Kombinationen reichen 120; Methusalems wie der
 R-Pentomino brauchen ueber 1000 Generationen, bis sie sich beruhigt haben.
 Mit `--rle` und `--settle 1200` werden solche Muster also nutzbar. `0`
 schaltet die Simulation ab und nimmt nur die Startzellen.
+
+`copperhead` (c/10) und `weekender` (2c/7) sind Raumschiffe. Sie schalten
+automatisch `--wrap` ein, laufen also oben aus dem Feld und unten wieder
+herein; dadurch sind sie dauerhaft periodisch. Die Periode haengt von der
+Feldhoehe ab (im 100x80-Standardfeld 400 bzw. 140 Generationen, im
+120x54-Feld 270 bzw. 189). Auf dem Torus brauchen sie mindestens eine freie
+Zelle Rand, sonst stoesst der umgewickelte Kopf an das eigene Heck; das
+Skript bricht dann mit einem Hinweis auf die passende Zellgroesse ab.
+
+`gosper-gun` ist der klassische Gleitergeschuetz-Gun (p30). Er laeuft ohne
+Torus: die abgeschossenen Gleiter verlassen das Rechteck und verschwinden.
+Weil der Gleiterstrom im festen Abstand laeuft, wiederholt sich das Bild im
+Rechteck trotzdem alle 60 Generationen (nach einer kurzen Anlaufphase).
 
 ## Rechteck, Hintergrund und Musterroesse
 
