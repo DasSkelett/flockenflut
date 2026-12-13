@@ -73,6 +73,9 @@ ueber unprivilegierte ICMPv6-Ping-Sockets; falls die fehlen, wird auf das
 | `pulsar` | 15x15 | 48 | 3 | 43 Zellen = 171 px | 0,9 |
 | `pentadecathlon` | 16x9 | 12 | 15 | 22 Zellen = 90 px | 0,5 |
 | `figure-eight` | 10x10 | 18 | 8 | 17 Zellen = 66 px | 0,4 |
+| `kok-galaxy` | 13x13 | 28 | 8 | 39 Zellen = 156 px | 0,9 |
+| `tumbler` | 9x7 | 16 | 14 | 10 Zellen = 41 px | 0,2 |
+| `queen-bee-shuttle` | 22x7 | 26 | 30 | 18 Zellen = 71 px | 0,4 |
 | `garden` | 49x32 | 288 | 3 | 256 Zellen = 1024 px | 5,7 |
 | `glider-fleet` | 50x40 | 125 | 800 | 100 Zellen = 400 px | 2,2 |
 | `soup` | volle Flaeche | ~30 % | keine | anfangs sehr hoch | -- |
@@ -86,6 +89,20 @@ Skript so schnell wie das Rate-Limit erlaubt.
 `triad` kombiniert Pulsar (3), Figure Eight (8) und Pentadecathlon (15) zu
 einer gemeinsamen Periode von 120 Generationen. Das Muster ist dauerhaft
 periodisch (kein Aussterben, keine Gleiter, die das Feld verlassen).
+
+`kok-galaxy`, `tumbler` und `queen-bee-shuttle` sind einzelne Oszillatoren mit
+deutlich sichtbarer Bewegung: die Galaxie dreht und atmet, der Tumbler rollt
+ueber, die Queen Bee pendelt zwischen zwei Blocks hin und her. Zusammen
+haetten sie die Periode kgV(8, 14, 30) = 840 Generationen -- bei 5 s/Gen
+fast 70 Minuten pro Zyklus. Fuer ein gemeinsames Bild also eher
+`--interval 2` oder nur zwei davon kombinieren.
+
+`--settle N` (Standard 120) legt fest, wie viele Generationen vor dem Malen
+simuliert werden, um die Ausdehnung eines Musters zu bestimmen. Fuer
+Oszillatoren und kleine Kombinationen reichen 120; Methusalems wie der
+R-Pentomino brauchen ueber 1000 Generationen, bis sie sich beruhigt haben.
+Mit `--rle` und `--settle 1200` werden solche Muster also nutzbar. `0`
+schaltet die Simulation ab und nimmt nur die Startzellen.
 
 ## Rechteck, Hintergrund und Musterroesse
 
@@ -154,7 +171,9 @@ teilen sich denselben Bucket und wuerden zusammen das Limit ueberschreiten.
 Mit mehreren Interfaces bzw. mehreren Praefixen auf einem Interface
 vervielfacht sich das Budget. Das Skript erkennt globale IPv6-Adressen aus
 `/proc/net/if_inet6` (Fallback: `ip -6 addr`) und nimmt pro /64 eine
-Adresse. Manuell:
+Adresse. Die Praefixlaenge der Adresse ist egal -- auch `/128`-Adressen auf
+einem Server werden genutzt; fuer das Rate-Limit zaehlt immer das /64 der
+Adresse. Link-Local-Adressen (`fe80::/10`) zaehlen nicht. Manuell:
 
 ```sh
 ./pixelpings_life.py --send --source 2001:db8:1:2::123 --source 2001:db8:3:4::123

@@ -116,6 +116,36 @@ GLIDER = """\
 ..O
 OOO"""
 
+# Kok's Galaxy: Periode 8, 28 Zellen, Ausdehnung 13x13 inkl. Funken.
+KOK_GALAXY = """\
+..O..O.O.
+OO.O.OOO.
+.O......O
+OO.....O.
+.........
+.O.....OO
+O......O.
+.OOO.O.OO
+.O.O..O.."""
+
+# Tumbler: Periode 14, Ausdehnung 9x7.
+TUMBLER = """\
+.O.....O.
+O.O...O.O
+O..O.O..O
+..O...O..
+..OO.OO.."""
+
+# Queen Bee Shuttle zwischen zwei Blocks: Periode 30, 22x7 Zellen.
+QUEEN_BEE_SHUTTLE = """\
+.........OO...........
+.........O.O..........
+....OO......O.........
+OO.O..O..O..O.......OO
+OO..OO......O.......OO
+.........O.O..........
+.........OO..........."""
+
 
 def art_array(text: str) -> np.ndarray:
     """ASCII-Kunst ('O' oder '#') -> bool-Array."""
@@ -138,13 +168,14 @@ def paste(dst: np.ndarray, src: np.ndarray, ox: int, oy: int) -> None:
 
 
 def centered(shape: tuple[int, int], items: list[tuple[np.ndarray, int, int]],
-             settle: bool = False) -> tuple[np.ndarray, int, int]:
+             settle: int = 0) -> tuple[np.ndarray, int, int]:
     """Setzt Muster auf eine Scratch-Flaeche und zentriert den Zuschnitt.
 
-    Mit settle=True wird vorher 120 Generationen simuliert; zentriert wird dann
-    der gesamte Bereich, den die Oszillation je beruehrt (inkl. Funken), damit
-    an den Raendern nichts abgeschnitten wird. Liefert (Raster, Breite, Hoehe)
-    des reservierten Bereichs in Zellen.
+    Mit settle=N > 0 werden vorher N Generationen simuliert; zentriert wird
+    dann der gesamte Bereich, den die Oszillation je beruehrt (inkl. Funken),
+    damit an den Raendern nichts abgeschnitten wird. Fuer Methusalems wie den
+    R-Pentomino reichen die Standard-120 nicht -- dort --settle erhoehen.
+    Liefert (Raster, Breite, Hoehe) des reservierten Bereichs in Zellen.
     """
     rows, cols = shape
     pad = 8
@@ -155,10 +186,10 @@ def centered(shape: tuple[int, int], items: list[tuple[np.ndarray, int, int]],
     for art, ox, oy in items:
         paste(scratch, art, ox + pad, oy + pad)
     area = scratch
-    if settle:
+    if settle > 0:
         life = Life(scratch, wrap=False)
         area = scratch.copy()
-        for _ in range(120):
+        for _ in range(settle):
             area |= life.step()
     ys, xs = np.nonzero(area)
     if len(ys) == 0:
@@ -178,20 +209,34 @@ def centered(shape: tuple[int, int], items: list[tuple[np.ndarray, int, int]],
 
 
 def build_preset(name: str, rows: int, cols: int, seed: int,
-                 density: float) -> tuple[np.ndarray, bool, int, int]:
+                 density: float, settle: int = 120
+                 ) -> tuple[np.ndarray, bool, int, int]:
     """Liefert (Startraster, torus_noetig, Breite, Hoehe in Zellen)."""
     if name == "pulsar":
         grid, cw, ch = centered((rows, cols), [(art_array(PULSAR), 0, 0)],
-                                settle=True)
+                                settle=settle)
         return grid, False, cw, ch
     if name == "pentadecathlon":
         grid, cw, ch = centered((rows, cols),
                                 [(art_array(PENTADECATHLON), 0, 0)],
-                                settle=True)
+                                settle=settle)
         return grid, False, cw, ch
     if name == "figure-eight":
         grid, cw, ch = centered((rows, cols), [(art_array(FIGURE_EIGHT), 0, 0)],
-                                settle=True)
+                                settle=settle)
+        return grid, False, cw, ch
+    if name == "kok-galaxy":
+        grid, cw, ch = centered((rows, cols), [(art_array(KOK_GALAXY), 0, 0)],
+                                settle=settle)
+        return grid, False, cw, ch
+    if name == "tumbler":
+        grid, cw, ch = centered((rows, cols), [(art_array(TUMBLER), 0, 0)],
+                                settle=settle)
+        return grid, False, cw, ch
+    if name == "queen-bee-shuttle":
+        grid, cw, ch = centered((rows, cols),
+                                [(art_array(QUEEN_BEE_SHUTTLE), 0, 0)],
+                                settle=settle)
         return grid, False, cw, ch
     if name == "garden":
         # 3x2 Pulsare; Pulsare brauchen 15x15 Zellen inkl. Funken, plus Luft.
@@ -199,7 +244,7 @@ def build_preset(name: str, rows: int, cols: int, seed: int,
         for gy in range(2):
             for gx in range(3):
                 items.append((art_array(PULSAR), gx * 17, gy * 17))
-        grid, cw, ch = centered((rows, cols), items, settle=True)
+        grid, cw, ch = centered((rows, cols), items, settle=settle)
         return grid, False, cw, ch
     if name == "triad":
         # Pulsar (Periode 3), Figure Eight (8) und Pentadecathlon (15):
@@ -209,7 +254,7 @@ def build_preset(name: str, rows: int, cols: int, seed: int,
             (art_array(FIGURE_EIGHT), 20, 4),
             (art_array(PENTADECATHLON), 2, 21),
         ]
-        grid, cw, ch = centered((rows, cols), items, settle=True)
+        grid, cw, ch = centered((rows, cols), items, settle=settle)
         return grid, False, cw, ch
     if name == "glider-fleet":
         # Alle Gleiter in dieselbe Richtung, gleicher Abstand -> keine
@@ -219,7 +264,7 @@ def build_preset(name: str, rows: int, cols: int, seed: int,
             for gx in range(0, 50, 10):
                 if gx + 3 <= cols and gy + 3 <= rows:
                     items.append((art_array(GLIDER), gx, gy))
-        grid, cw, ch = centered((rows, cols), items, settle=False)
+        grid, cw, ch = centered((rows, cols), items, settle=0)
         return grid, True, cw, ch
     if name == "soup":
         rng = np.random.default_rng(seed)
@@ -397,7 +442,10 @@ def _sources_from_proc() -> list[Source]:
         if len(parts) < 6:
             continue
         hexaddr, _idx, plen, scope, flags_s, ifname = parts[:6]
-        if plen != "40" or scope != "00":
+        # Nur globale Adressen (scope 00). Die Praefixlaenge ist egal: ein
+        # Server hat oft /128-Adressen auf dem Interface, die trotzdem als
+        # Quelle taugen. Fuer das Rate-Limit zaehlt ohnehin das /64.
+        if scope != "00":
             continue
         flags = int(flags_s, 16)
         if flags & 0x08 or flags & 0x40:  # dadfailed / tentative
@@ -425,9 +473,7 @@ def _sources_from_ip() -> list[Source]:
         m = re.search(r"inet6\s+([0-9a-f:]+)/(\d+)\s+.*?\s(\S+)\s*$", line)
         if not m:
             continue
-        addr_s, plen, ifname = m.group(1), m.group(2), m.group(3)
-        if plen != "64":
-            continue
+        addr_s, _plen, ifname = m.group(1), m.group(2), m.group(3)
         addr = ipaddress.IPv6Address(addr_s)
         if addr.is_link_local:
             continue
@@ -440,7 +486,14 @@ def discover_sources(ifaces: list[str]) -> list[Source]:
     found = _sources_from_proc() or _sources_from_ip()
     if ifaces:
         wanted = set(ifaces)
-        found = [s for s in found if s.iface in wanted]
+        kept = [s for s in found if s.iface in wanted]
+        if not kept and found:
+            print("Hinweis: --iface " + ", ".join(sorted(wanted))
+                  + " passt auf keine globale Adresse; gefunden wurden:")
+            for s in found:
+                print(f"  {s.addr:45s} {s.iface:10s} {s.prefix}")
+            print("  (Interface-Namen pruefen: ip -6 addr)")
+        found = kept
     # Ein Praefix reicht: pro /64 zaehlt genau ein Rate-Limit-Bucket.
     best: dict[str, Source] = {}
     for src in found:
@@ -952,8 +1005,13 @@ def main() -> int:
                     help="wirklich Pings schicken (sonst nur Vorschau)")
     ap.add_argument("--pattern", default="triad",
                     choices=["triad", "garden", "pulsar", "pentadecathlon",
-                             "figure-eight", "glider-fleet", "soup"],
+                             "figure-eight", "glider-fleet", "kok-galaxy",
+                             "tumbler", "queen-bee-shuttle", "soup"],
                     help="eingebautes Muster")
+    ap.add_argument("--settle", type=int, default=120, metavar="N",
+                    help="Generationen simulieren, um die Ausdehnung eines "
+                         "Musters zu bestimmen (0 = nur Startzellen; fuer "
+                         "Methusalems wie R-Pentomino erhoehen)")
     ap.add_argument("--rle", metavar="DATEI",
                     help="eigenes Muster aus RLE- oder ASCII-Datei")
     ap.add_argument("--seed", type=int, default=1,
@@ -1130,15 +1188,17 @@ def main() -> int:
     auto_wrap = False
     if args.rle:
         art = load_pattern_file(args.rle)
-        grid, used_w, used_h = centered((geom.rows, geom.cols), [(art, 0, 0)])
+        grid, used_w, used_h = centered((geom.rows, geom.cols), [(art, 0, 0)],
+                                        settle=args.settle)
         pattern_name = f"RLE {args.rle}"
     else:
         grid, auto_wrap, used_w, used_h = build_preset(
-            args.pattern, geom.rows, geom.cols, args.seed, args.density)
+            args.pattern, geom.rows, geom.cols, args.seed, args.density,
+            settle=args.settle)
         pattern_name = args.pattern
     wrap = args.wrap or auto_wrap
     if auto_wrap and not args.wrap:
-        print("Hinweis: glider-fleet nutzt automatisch --wrap (Torus).")
+        print(f"Hinweis: {pattern_name} nutzt automatisch --wrap (Torus).")
     if used_w and used_h and (used_w * geom.cell < geom.width * 0.75
                               or used_h * geom.cell < geom.height * 0.75):
         # Zellen im Raster vergroessern waere falsch (aendert die Life-Regeln);
@@ -1233,8 +1293,10 @@ def main() -> int:
 
     # ---- Senden ----
     if not sources:
-        raise SystemExit("Keine IPv6-Quelle gefunden. Nutze --source ADDR "
-                         "oder aktiviere IPv6.")
+        print("Hinweis: globale IPv6-Adressen jeder Praefixlaenge (/64, /128, "
+              "...) werden genutzt; nur Link-Local zaehlt nicht.")
+        raise SystemExit("Keine IPv6-Quelle gefunden. Pruefe `ip -6 addr`, "
+                         "nutze --source ADDR oder aktiviere IPv6.")
 
     if not args.no_verify:
         good = []
