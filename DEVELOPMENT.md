@@ -40,6 +40,10 @@ also safe because it sends nothing:
 - Default generation interval is 5 seconds. Per-generation `px/s` reports
   measure elapsed wall time since the preceding report (including interval
   and waits); initial-paint and final-total rates have separate scopes.
+- `--refresh N` is every N generations, not every N seconds; at interval I
+  the refresh cadence is roughly N*I seconds. Repairs no longer insert an
+  unconditional 1.5-second sleep: the canvas snapshot request and any
+  rate-limited resend remain necessary work.
 - `copperhead` and `weekender` auto-wrap and require at least one free cell at
   the torus seam. `gosper-gun` is non-wrapping; its emitted gliders leave the
   finite rectangle. `--settle` controls envelope simulation for ordinary

@@ -239,7 +239,11 @@ Adresse. Link-Local-Adressen (`fe80::/10`) zaehlen nicht. Manuell:
   Sendezeit; die Schlusszeile den Gesamtdurchschnitt.
 - `--refresh N` prueft alle N Generationen das ganze Rechteck gegen den
   aktuellen Canvas und malt nur abweichende Pixel nach; so werden fremde
-  Pixel im Feld geheilt, ohne unnoetig Verkehr zu erzeugen.
+  Pixel im Feld geheilt, ohne unnoetig Verkehr zu erzeugen. Das bleibt eine
+  Generationszahl: bei `--interval 4` liegen Refreshes etwa 4*N Sekunden
+  auseinander. Zusaetzliche feste 1,5-s-Wartepausen vor der Reparaturpruefung
+  gibt es nicht mehr; Snapshot-Abfrage und rate-limitiertes Nachsenden dauern
+  weiterhin so lange, wie noetig.
 - Der Standardplatz ist die Bildmitte. Die Leinwand ist oft voll; mit
   `--x`/`--y` ein freies Plaetzchen suchen.
 - Die Seite antwortet auf Pings, das Skript wartet aber nicht auf Antworten

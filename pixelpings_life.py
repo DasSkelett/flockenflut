@@ -1551,7 +1551,9 @@ def main() -> int:
         repaired = 0
         todo = pixels
         for _ in range(2 if repair and args.check and sent else 0):
-            time.sleep(1.5)
+            # The snapshot request itself gives the server time to process
+            # the completed batch. Avoid an additional fixed pause here:
+            # every second spent waiting also stalls the Life simulation.
             canvas = fetch_canvas()
             if canvas is None:
                 break
