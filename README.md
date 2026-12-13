@@ -1,0 +1,191 @@
+# Pixelpings: Conway's Game of Life
+
+Malt eine laufende Game-of-Life-Simulation als IPv6-Pings auf
+<https://pixelpings.ffmuc.net/>.
+
+Ein Ping = ein Pixel. Die Zieladresse kodiert Position und Farbe:
+
+```
+2001:678:ed0:1225:X:Y:RRGG:BB00
+
+X      x, 0..1919   (Dezimalziffern im Hex-Block: 960 -> "960", nicht "3c0")
+Y      y, 0..1079   (ebenfalls dezimal)
+RRGG   Rot/Gruen als Hex
+BB00   Blau als Hex, letztes Byte reserviert (00)
+```
+
+Beispiel: `(960,540)` in `#dc0067` ->
+`2001:678:ed0:1225:960:540:dc00:6700`
+
+## Installieren
+
+```sh
+python3 -m venv venv
+. venv/bin/activate
+pip install -r requirements.txt
+```
+
+`numpy` ist die einzige Abhaengigkeit. Das Senden funktioniert ohne root
+ueber unprivilegierte ICMPv6-Ping-Sockets; falls die fehlen, wird auf das
+`ping`-Programm zurueckgegriffen.
+
+## Benutzen
+
+```sh
+# Vorschau: simuliert nur, sendet nichts (Standard)
+./pixelpings_life.py
+
+# Standardmuster (Triad) zentriert malen
+./pixelpings_life.py --send
+
+# Eigenes Rechteck, z. B. 100x80 px an (400,200)
+./pixelpings_life.py --send --x 400 --y 200 --width 100 --height 80
+
+# Groessere Zellen (3x3 statt 2x2)
+./pixelpings_life.py --send --cell 3
+
+# 3x2-Pulsar-Garten (fuellt fast das ganze 100x80-Rechteck)
+./pixelpings_life.py --send --pattern garden
+
+# Tempo: eine Generation alle 5 s (Standard), z. B. alle 2 s oder max. Tempo
+./pixelpings_life.py --send --interval 2
+./pixelpings_life.py --send --interval 0
+
+# Kleines Muster in grossem Rechteck: groessere Zellen statt leerem Rand
+./pixelpings_life.py --send --pattern pentadecathlon \
+    --x 858 --y 356 --width 120 --height 40 --cell 4
+
+# Beliebiges Muster aus einer RLE- oder ASCII-Datei
+./pixelpings_life.py --send --rle mein-muster.rle
+
+# Lokale Quellen und ihre /64s anzeigen
+./pixelpings_life.py --list-sources
+
+# Quellen testen, ohne zu malen
+./pixelpings_life.py --probe
+```
+
+## Muster
+
+| Muster | Zellen | Lebendig | Periode | Aenderungen/Gen | ca. s senden* |
+|---|---|---:|---:|---:|---:|
+| `triad` (Standard) | 27x25 | 78 | 120 | 82 Zellen = 327 px | 1,8 |
+| `pulsar` | 15x15 | 48 | 3 | 43 Zellen = 171 px | 0,9 |
+| `pentadecathlon` | 16x9 | 12 | 15 | 22 Zellen = 90 px | 0,5 |
+| `figure-eight` | 10x10 | 18 | 8 | 17 Zellen = 66 px | 0,4 |
+| `garden` | 49x32 | 288 | 3 | 256 Zellen = 1024 px | 5,7 |
+| `glider-fleet` | 50x40 | 125 | 800 | 100 Zellen = 400 px | 2,2 |
+| `soup` | volle Flaeche | ~30 % | keine | anfangs sehr hoch | -- |
+
+\* reine Sendezeit bei 100x80 px, 2x2-Zellen und zwei /64s mit je 90 px/s.
+Das Standardtempo ist langsamer: **1 Generation alle 5 s** (`--interval`).
+Die Zellgroesse ist der groesste Hebel: 2x2 ist am effizientesten, 3x3 kostet
+2,25-mal so viele Pings pro geaenderter Zelle. Mit `--interval 0` sendet das
+Skript so schnell wie das Rate-Limit erlaubt.
+
+`triad` kombiniert Pulsar (3), Figure Eight (8) und Pentadecathlon (15) zu
+einer gemeinsamen Periode von 120 Generationen. Das Muster ist dauerhaft
+periodisch (kein Aussterben, keine Gleiter, die das Feld verlassen).
+
+## Rechteck, Hintergrund und Musterroesse
+
+Das Rechteck wird standardmaessig **komplett** gemalt: erst der Hintergrund,
+dann die lebendigen Zellen. Alte Kunst innerhalb des Rechtecks wird dabei
+ueberschrieben (kostet einmalig `width*height` Pings). Mit `--no-clear` wird
+nur das Muster gesetzt und der Rest bleibt stehen; dann sieht man aber nur
+die Aenderungen der Simulation, nicht das ganze Feld.
+
+Die Muster haben ihre natuerliche Groesse. Ein Pentadecathlon braucht z. B.
+16x9 Zellen (inkl. der Funken, die er im Lauf beruehrt) - in einem 120x40-
+Rechteck mit `--cell 2` sind das nur 32x18 px, der Rest bleibt Hintergrund.
+Das Skript weist darauf hin und nennt die passende Zellgroesse:
+
+```
+Hinweis: Muster braucht 16x9 Zellen = 32x18 px im 120x40-Rechteck.
+         Mit --cell 4 fuellt es das Rechteck (64x36 px).
+```
+
+`--cell` vergroessert die Pixel pro Life-Zelle und damit das Muster, ohne
+die Simulation zu veraendern. Zellen im Raster zu vervielfachen waere falsch,
+weil das die Life-Regeln veraendert.
+
+Vor dem Malen liest das Skript den aktuellen Canvas (Snapshot aus
+`/api/events`) und sendet nur Pixel, deren Farbe noch nicht stimmt. Das gilt
+fuer das Erstbild und fuer `--refresh N`. Beispiel:
+
+```
+Erstbild: 563 von 576 Pixeln stimmen bereits, 13 zu malen.
+```
+
+Mit `--no-check` wird nicht verglichen, dann wird alles neu gesendet. Der
+Snapshot ist ein PNG (ca. 2,5 MB); das Dekodieren dauert etwa 1-2 s und
+passiert nur beim Start und bei jedem Refresh. Ohne erreichbaren Snapshot
+malt das Skript wie bisher alles.
+
+## Rate-Limit und Fairness
+
+Die Seite erlaubt **100 Pixel/s pro /64** mit einem **Burst von 500**.
+Das Skript:
+
+- spiegelt pro /64 einen eigenen Token-Bucket,
+- sendet standardmaessig nur **95 %** davon (`--safety`, Standard 0,95),
+- startet **ohne Burst-Guthaben** und sendet hoechstens 20 Pixel am Stueck
+  (`--burst`, Standard 20): Ein grosser Schwall geht verloren, sobald das
+  Budget eines /64 gerade nicht voll ist -- und das ist es praktisch nie,
+  weil sich alle Programme auf dem Rechner ein /64 teilen,
+- sendet pro Generation nur die **geaenderten** Zellen (kein Vollbild),
+- wartet standardmaessig **5 s pro Generation** (`--interval`, 0 = max. Tempo),
+- verteilt die Arbeit auf alle lokalen /64s.
+
+Nach einem Vollbild (Erstbild, `--refresh`) prueft das Skript kurz nach, ob
+wirklich alles angekommen ist, und sendet fehlende Pixel nach:
+
+```
+Erstbild: 706 px in 7.4 s (95.1 px/s, 12 nachgesendet)
+```
+
+Der Server verwirft naemlich still, was ueber das Budget geht; eine
+Rueckmeldung gibt es nicht. Bleibt eine Quelle tot, geben die uebrigen ihre
+Pixel mit ab (`--health-check SEC`, Standard 30, 0 = aus).
+
+Bitte nicht mehrere Instanzen im selben /64 parallel laufen lassen: Die
+teilen sich denselben Bucket und wuerden zusammen das Limit ueberschreiten.
+
+Mit mehreren Interfaces bzw. mehreren Praefixen auf einem Interface
+vervielfacht sich das Budget. Das Skript erkennt globale IPv6-Adressen aus
+`/proc/net/if_inet6` (Fallback: `ip -6 addr`) und nimmt pro /64 eine
+Adresse. Manuell:
+
+```sh
+./pixelpings_life.py --send --source 2001:db8:1:2::123 --source 2001:db8:3:4::123
+./pixelpings_life.py --send --iface eth0 --iface wlan0
+```
+
+## Gut zu wissen
+
+- Ohne `--send` wird nur simuliert und die Adressen angezeigt.
+- Beim Start wird das ganze Rechteck mit Hintergrund + Muster gemalt
+  (Standard, kostet `width*height` Pings) und ueberschreibt damit ggf.
+  vorhandene Kunst. `--no-clear` malt nur die lebendigen Zellen.
+- Die `px/s`-Zahl in Klammern erscheint nur, wenn das Rate-Limit wirklich
+  gebremst hat. Kleine Bilder passen in den 20-Pixel-Burst und sind sofort
+  fertig; dort steht dann `(Burst)`, weil eine Momentaufnahme nur die
+  Burst-Spitze zeigen wuerde. Die ehrliche Durchschnittsrate steht in der
+  Schlusszeile. Ein Erstbild ueber das ganze Rechteck dauert dafuer
+  entsprechend (z. B. 4800 px bei 285 px/s etwa 17 s).
+- `--refresh N` prueft alle N Generationen das ganze Rechteck gegen den
+  aktuellen Canvas und malt nur abweichende Pixel nach; so werden fremde
+  Pixel im Feld geheilt, ohne unnoetig Verkehr zu erzeugen.
+- Der Standardplatz ist die Bildmitte. Die Leinwand ist oft voll; mit
+  `--x`/`--y` ein freies Plaetzchen suchen.
+- Die Seite antwortet auf Pings, das Skript wartet aber nicht auf Antworten
+  (der Ping zaehlt beim Empfaenger, nicht die Antwort). `--probe` testet
+  die Quellen mit einer absichtlich ungueltigen Pixeladresse und malt dabei
+  nichts. Es probiert nacheinander den Ping-Socket, `ping -I <adresse>` und
+  `ping -I <interface>` und nennt in der Ausgabe, was geantwortet hat; erst
+  wenn alle drei scheitern, gilt eine Quelle als nicht erreichbar. Laesst
+  sich eine Quelladresse nicht binden, wird die Quelle mit Warnung
+  uebersprungen statt das Programm abzubrechen.
+- Das Adressformat wurde gegen die Live-Leinwand getestet (ein Pixel
+  gesetzt, im Event-Stream gesehen und wieder auf die Originalfarbe
+  zurueckgesetzt).
