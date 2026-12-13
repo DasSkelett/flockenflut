@@ -37,13 +37,17 @@ also safe because it sends nothing:
   probes. A probe proves reachability, not paint acceptance. Full-frame
   initial paints and refreshes can compare against the live snapshot and
   repair missing pixels; ordinary generations do not get that full repair.
-- Default generation interval is 5 seconds. Per-generation `px/s` reports
-  measure elapsed wall time since the preceding report (including interval
-  and waits); initial-paint and final-total rates have separate scopes.
+- Default generation interval is 5 seconds. Per-generation work duration
+  starts at the simulation step and ends after sending/refresh repair; it
+  excludes the wait until the next interval. Per-generation average `px/s`
+  uses the full configured interval (or the longer work duration if it
+  overruns; with interval zero, work duration). Initial-paint and final-total
+  rates have separate scopes.
 - `--refresh N` is every N generations, not every N seconds; at interval I
   the refresh cadence is roughly N*I seconds. Repairs no longer insert an
-  unconditional 1.5-second sleep: the canvas snapshot request and any
-  rate-limited resend remain necessary work.
+  unconditional 1.5-second sleep. Scheduled refreshes do one post-send
+  snapshot/repair pass but skip the extra full snapshot that would only
+  confirm the repair; initial painting keeps up to two repair passes.
 - `copperhead` and `weekender` auto-wrap and require at least one free cell at
   the torus seam. `gosper-gun` is non-wrapping; its emitted gliders leave the
   finite rectangle. `--settle` controls envelope simulation for ordinary

@@ -1540,7 +1540,8 @@ def main() -> int:
           f"1 Generation alle {args.interval:g} s. (Strg-C bricht ab)\n",
           flush=True)
     def paint(pixels: list[tuple[int, int, tuple[int, int, int]]],
-              label: str, repair: bool = False) -> tuple[int, float, int]:
+              label: str, repair: bool = False,
+              repair_rounds: int = 2) -> tuple[int, float, int]:
         """Sendet Pixel und ergaenzt, was der Server still verworfen hat.
 
         Was ueber das /64-Budget geht, verschwindet ohne Fehlermeldung. Nach
@@ -1550,10 +1551,11 @@ def main() -> int:
         sent, send_dt = pool.send(pixels)
         repaired = 0
         todo = pixels
-        for _ in range(2 if repair and args.check and sent else 0):
-            # The snapshot request itself gives the server time to process
-            # the completed batch. Avoid an additional fixed pause here:
-            # every second spent waiting also stalls the Life simulation.
+        rounds = repair_rounds if repair and args.check and sent else 0
+        for _ in range(rounds):
+            # Die Snapshot-Abfrage gibt dem Server Zeit, das Paket zu
+            # verarbeiten. Keine weitere feste Pause: jede Sekunde hier
+            # wuerde auch die Life-Simulation anhalten.
             canvas = fetch_canvas()
             if canvas is None:
                 break
@@ -1610,9 +1612,6 @@ def main() -> int:
             print(f"Erstbild: {sent} px (Burst, {dt:.2f} s)", flush=True)
         seen[zlib.crc32(grid.tobytes())] = 0
 
-        # Per-generation rate is measured over the wall-clock time since the
-        # previous report, so the configured interval and any waits count.
-        last_report_t = time.monotonic()
         while gens == 0 or gen < gens:
             gen_t0 = time.monotonic()
             gen += 1
@@ -1631,18 +1630,26 @@ def main() -> int:
                 pixels = cells_to_pixels(cells) if cells else []
                 label = f"{len(cells):4d} Zellen"
             sent = 0
-            if not pixels:
-                print(f"Gen {gen:5d}  keine Aenderung", flush=True)
-            else:
+            if pixels:
                 refresh = bool(args.refresh and gen % args.refresh == 0)
-                sent, _send_dt, repaired = paint(
-                    pixels, f"Gen {gen}", repair=refresh)
+                sent, _send_dt, _repaired = paint(
+                    pixels, f"Gen {gen}", repair=refresh,
+                    # Nach einer Refresh-Reparatur nicht noch einmal den
+                    # kompletten Canvas laden, nur um die Reparatur zu
+                    # bestaetigen. Der naechste Refresh vergleicht erneut.
+                    repair_rounds=1 if refresh else 2)
                 total_px += sent
-                elapsed = max(time.monotonic() - last_report_t, 1e-9)
-                print(f"Gen {gen:5d}  {label:18s} {sent:5d} px  "
-                      f"{sent / elapsed:5.1f} px/s seit letztem Bericht "
-                      f"({elapsed:.2f} s)", flush=True)
-            last_report_t = time.monotonic()
+            else:
+                label = "keine Aenderung"
+            work_dt = max(time.monotonic() - gen_t0, 1e-9)
+            # Durchschnitt ueber das volle Generationstempo: bei normalem
+            # Betrieb das konfigurierte Intervall, bei Ueberlast die laengere
+            # Arbeitszeit. Mit interval=0 zaehlt nur die Arbeitszeit.
+            average_period = max(args.interval, work_dt)
+            avg_rate = sent / average_period
+            print(f"Gen {gen:5d}  {label:18s} {sent:5d} px  "
+                  f"{avg_rate:5.1f} px/s (Durchschnitt) - "
+                  f"benoetigte {work_dt:.2f}s", flush=True)
             displayed = nxt
 
             key = zlib.crc32(nxt.tobytes())

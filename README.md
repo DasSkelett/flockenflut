@@ -232,18 +232,20 @@ Adresse. Link-Local-Adressen (`fe80::/10`) zaehlen nicht. Manuell:
 - Beim Start wird das ganze Rechteck mit Hintergrund + Muster gemalt
   (Standard, kostet `width*height` Pings) und ueberschreibt damit ggf.
   vorhandene Kunst. `--no-clear` malt nur die lebendigen Zellen.
-- Die `px/s`-Zahl bei jeder Generation ist die Rate seit dem vorherigen
-  Bericht. Sie umfasst also auch das konfigurierte Intervall und zeigt die
-  tatsaechliche Durchschnittsrate des laufenden Musters, nicht nur die
-  Geschwindigkeit waehrend des Sendens. Die Erstbild-Zeile zeigt separat die
-  Sendezeit; die Schlusszeile den Gesamtdurchschnitt.
+- Die Generationszeile zeigt die durchschnittliche `px/s`-Rate ueber das
+  ganze `--interval` und separat die benoetigte Arbeitszeit (Simulation,
+  Senden und ggf. Refresh/Snapshot). Dauert die Arbeit laenger als das
+  Intervall, wird diese laengere Zeit als Nenner genommen; bei
+  `--interval 0` zaehlt die Arbeitszeit. Erstbild und Schlusszeile haben
+  eigene Zeiten.
 - `--refresh N` prueft alle N Generationen das ganze Rechteck gegen den
   aktuellen Canvas und malt nur abweichende Pixel nach; so werden fremde
   Pixel im Feld geheilt, ohne unnoetig Verkehr zu erzeugen. Das bleibt eine
   Generationszahl: bei `--interval 4` liegen Refreshes etwa 4*N Sekunden
-  auseinander. Zusaetzliche feste 1,5-s-Wartepausen vor der Reparaturpruefung
-  gibt es nicht mehr; Snapshot-Abfrage und rate-limitiertes Nachsenden dauern
-  weiterhin so lange, wie noetig.
+  auseinander. Die Reparatur prueft einmal nach und sendet fehlende Pixel
+  erneut; eine weitere Vollbild-Abfrage nur zur Bestaetigung wird ausgelassen.
+  Snapshot-Abfrage und rate-limitiertes Nachsenden dauern weiterhin so lange,
+  wie noetig.
 - Der Standardplatz ist die Bildmitte. Die Leinwand ist oft voll; mit
   `--x`/`--y` ein freies Plaetzchen suchen.
 - Die Seite antwortet auf Pings, das Skript wartet aber nicht auf Antworten
